@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { classify } from "./mock-ai.mjs";
 
 const html = await readFile(new URL("./index.html", import.meta.url));
+const topics = new Set(["delivery", "pricing", "other"]);
 
 function json(response, status, body) {
   response.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
@@ -24,8 +25,19 @@ async function handleTriage(request, response) {
     return json(response, 400, { status: "invalid_input" });
   }
 
-  const result = JSON.parse(await classify(text));
-  return json(response, 200, { status: "ready", ...result });
+  let result;
+  try {
+    const output = await classify(text, { signal: AbortSignal.timeout(300) });
+    result = JSON.parse(output);
+  } catch {
+    // Сбои модели и ошибки разбора требуют ручной обработки.
+  }
+
+  const { topic, draft } = result ?? {};
+  if (topics.has(topic) && typeof draft === "string" && draft.trim() !== "") {
+    return json(response, 200, { status: "ready", topic, draft });
+  }
+  return json(response, 200, { status: "manual_review", topic: null, draft: null });
 }
 
 createServer(async (request, response) => {
